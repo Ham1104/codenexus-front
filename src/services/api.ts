@@ -300,13 +300,34 @@ export const userService = {
     }
     try {
       // Según oas.yml, el endpoint es GET /matches/global
+      // Retorna MatchResult[] con: userId, name, email, linkedinUrl, matchScore, commonPreferences, preferences
       const response = await api.get('/matches/global');
-      // Normalizar los usuarios en los matches
-      return response.data.map((match: any) => ({
-        ...match,
-        user: normalizeUser(match.user),
-      }));
+      console.log('API GetMatches - Respuesta del backend:', response.data);
+      
+      // Transformar la respuesta del backend al formato Match esperado por el frontend
+      return response.data.map((matchResult: any) => {
+        // Construir el objeto User a partir de los campos del MatchResult
+        const user: User = {
+          id: matchResult.userId,
+          email: matchResult.email,
+          name: matchResult.name,
+          linkedinUrl: matchResult.linkedinUrl || null,
+          preferences: matchResult.preferences || [],
+          tags: matchResult.preferences || [], // Alias para compatibilidad
+        };
+        
+        // Normalizar el usuario (agregar firstName, lastName, etc.)
+        const normalizedUser = normalizeUser(user);
+        
+        // Retornar en formato Match
+        return {
+          user: normalizedUser,
+          matchScore: matchResult.matchScore,
+          commonTags: matchResult.commonPreferences || [], // commonPreferences -> commonTags
+        };
+      });
     } catch (error: any) {
+      console.error('API GetMatches - Error:', error);
       if (error.useMock) {
         const matches = mockAuthService.getMockMatches(userId);
         return matches.map(match => ({
