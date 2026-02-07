@@ -171,11 +171,21 @@ export default function Register() {
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     
-    if (!validateForm()) {
+    console.log('=== handleSubmit llamado ===');
+    console.log('FormData:', formData);
+    
+    const isValid = validateForm();
+    console.log('Validación del formulario:', isValid);
+    console.log('Errores encontrados:', errors);
+    
+    if (!isValid) {
+      console.log('Formulario no válido, deteniendo envío');
+      setLoading(false);
       return;
     }
 
     setLoading(true);
+    console.log('Iniciando envío del registro...');
     try {
       // Según oas.yml: POST /auth/register envía OTP automáticamente
       // Necesitamos enviar: email, name, preferences, linkedinUrl (opcional)

@@ -21,6 +21,8 @@ const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
+    // Headers para ngrok (si es necesario)
+    'ngrok-skip-browser-warning': 'true',
   },
 });
 
@@ -142,7 +144,13 @@ export const authService = {
   },
 
   register: async (data: { email: string; name: string; preferences: string[]; linkedinUrl?: string }) => {
+    console.log('=== authService.register llamado ===');
+    console.log('Datos recibidos:', data);
+    console.log('Modo mock activo?', isMockMode());
+    console.log('URL base:', API_BASE_URL);
+    
     if (isMockMode()) {
+      console.log('Usando modo mock para registro');
       return { message: 'OTP enviado (modo mock)' };
     }
     try {
@@ -164,13 +172,26 @@ export const authService = {
         payload.linkedinUrl = data.linkedinUrl.trim();
       }
       
-      console.log('API Register - Payload:', payload);
+      console.log('API Register - Enviando payload:', JSON.stringify(payload, null, 2));
+      console.log('API Register - URL completa:', `${API_BASE_URL}/auth/register`);
+      
       const response = await api.post('/auth/register', payload);
-      console.log('API Register - Response:', response.data);
+      console.log('API Register - Respuesta exitosa:', response.status, response.data);
       return response.data;
     } catch (error: any) {
-      console.error('API Register - Error:', error);
+      console.error('API Register - Error completo:', {
+        message: error.message,
+        code: error.code,
+        response: error.response ? {
+          status: error.response.status,
+          data: error.response.data,
+          headers: error.response.headers,
+        } : null,
+        request: error.request ? 'Request enviado pero sin respuesta' : null,
+      });
+      
       if (error.useMock) {
+        console.log('Usando modo mock debido a error');
         return { message: 'OTP enviado (modo mock)' };
       }
       // Re-lanzar el error para que el componente lo maneje
