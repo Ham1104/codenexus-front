@@ -1,0 +1,988 @@
+openapi: 3.0.3
+info:
+  title: Networking App API
+  description: |
+    API para una plataforma de networking inteligente que conecta usuarios en eventos
+    basándose en sus preferencias profesionales y personales usando **embeddings + similitud coseno** para matching.
+
+    ---
+
+    ## Autenticación (OTP sin contraseñas)
+
+    **Registro:**
+    1. `POST /auth/register` con email, nombre, linkedinUrl y preferencias → recibe OTP por email
+    2. `POST /auth/verify-otp` con email + código de 6 dígitos → recibe JWT
+
+    **Login:**
+    1. `POST /auth/login` con email → recibe OTP por email
+    2. `POST /auth/verify-otp` → recibe JWT
+
+    Todos los endpoints protegidos requieren: `Authorization: Bearer {token}`
+
+    ---
+
+    ## Matching Inteligente (Similitud Coseno + Embeddings)
+
+    Cuando un usuario se registra o actualiza sus preferencias, el backend genera un **embedding vectorial**
+    (OpenAI `text-embedding-3-small`, 1536 dimensiones) que representa semánticamente sus intereses.
+
+    Al consultar matches en un evento:
+    1. Se obtienen los asistentes confirmados del evento
+    2. Se calcula la **similitud coseno** entre el embedding del usuario y cada asistente
+    3. Se filtran por un **threshold** mínimo (default 0.7 = 70%)
+    4. Se ordenan por score descendente
+    5. Se retornan los **top N** (default 10) con preferencias en común
+
+    El front puede configurar `threshold` y `limit` como query params.
+
+    ---
+
+    ## Preferencias válidas
+
+    **Profesionales:** Technology, Marketing, Finance, Design, Sales, Healthcare, Education, Legal, Engineering, Consulting
+
+    **Personales:** Sports, Music, Art, Travel, Gaming, Reading, Food, Photography, Fitness, Movies
+
+    **Objetivos:** Networking, Learning, Business, Mentorship, Investment, Career Change, Entrepreneurship, Collaboration
+  version: 1.0.0
+  contact:
+    name: Networking App Team
+
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Desarrollo local
+
+tags:
+  - name: Auth
+    description: Registro, login y verificación OTP
+  - name: Users
+    description: Gestión del perfil, LinkedIn y preferencias del usuario
+  - name: Events
+    description: CRUD de eventos, unirse y salir
+  - name: Matching
+    description: |
+      Búsqueda de usuarios compatibles usando similitud coseno entre embeddings de preferencias.
+      El algoritmo compara vectores de 1536 dimensiones generados por OpenAI.
+
+# ─── Security ──────────────────────────────────────────────────
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT obtenido via OTP. Expira en 7 días.
+
+  # ─── Schemas ─────────────────────────────────────────────────
+
+  schemas:
+    # ── Preferencias (enum) ────────────────────────────────────
+    Preference:
+      type: string
+      enum:
+        - Technology
+        - Marketing
+        - Finance
+        - Design
+        - Sales
+        - Healthcare
+        - Education
+        - Legal
+        - Engineering
+        - Consulting
+        - Sports
+        - Music
+        - Art
+        - Travel
+        - Gaming
+        - Reading
+        - Food
+        - Photography
+        - Fitness
+        - Movies
+        - Networking
+        - Learning
+        - Business
+        - Mentorship
+        - Investment
+        - Career Change
+        - Entrepreneurship
+        - Collaboration
+
+    # ── Auth ───────────────────────────────────────────────────
+    RegisterRequest:
+      type: object
+      required: [email, name, preferences]
+      properties:
+        email:
+          type: string
+          format: email
+          example: juan@email.com
+        name:
+          type: string
+          minLength: 2
+          example: Juan Pérez
+        linkedinUrl:
+          type: string
+          format: uri
+          nullable: true
+          description: URL del perfil de LinkedIn (opcional)
+          example: https://linkedin.com/in/juanperez
+        preferences:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/Preference'
+          example: [Technology, Sports, Networking]
+
+    LoginRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          example: juan@email.com
+
+    VerifyOtpRequest:
+      type: object
+      required: [email, code]
+      properties:
+        email:
+          type: string
+          format: email
+          example: juan@email.com
+        code:
+          type: string
+          minLength: 6
+          maxLength: 6
+          pattern: '^\d{6}$'
+          description: Código de 6 dígitos enviado por email
+          example: '123456'
+
+    ResendOtpRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          example: juan@email.com
+
+    MessageResponse:
+      type: object
+      properties:
+        message:
+          type: string
+      example:
+        message: OTP enviado al email
+
+    VerifyOtpResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          description: JWT válido por 7 días
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        user:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            email:
+              type: string
+              format: email
+            name:
+              type: string
+            preferences:
+              type: array
+              items:
+                type: string
+          example:
+            id: 550e8400-e29b-41d4-a716-446655440000
+            email: juan@email.com
+            name: Juan Pérez
+            preferences: [Technology, Sports, Networking]
+
+    # ── User ───────────────────────────────────────────────────
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 550e8400-e29b-41d4-a716-446655440000
+        email:
+          type: string
+          format: email
+          example: juan@email.com
+        name:
+          type: string
+          example: Juan Pérez
+        profile:
+          type: object
+          nullable: true
+          description: Info adicional del perfil (JSON libre)
+          example:
+            bio: Desarrollador full-stack
+            company: TechCorp
+        linkedinUrl:
+          type: string
+          format: uri
+          nullable: true
+          description: URL del perfil de LinkedIn
+          example: https://linkedin.com/in/juanperez
+        preferences:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/Preference'
+          example: [Technology, Sports, Networking]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    UpdateUserRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          example: Juan Carlos Pérez
+        linkedinUrl:
+          type: string
+          format: uri
+          description: URL del perfil de LinkedIn
+          example: https://linkedin.com/in/juancarlosperez
+        profile:
+          type: object
+          description: Info adicional del perfil (JSON libre)
+          example:
+            bio: Desarrollador full-stack con 5 años de experiencia
+            company: TechCorp
+
+    UpdatePreferencesRequest:
+      type: object
+      required: [preferences]
+      properties:
+        preferences:
+          type: array
+          minItems: 1
+          description: |
+            Nuevo array de preferencias. **Reemplaza** las anteriores y regenera el embedding vectorial.
+            Los matches futuros se calcularán con el nuevo embedding.
+          items:
+            $ref: '#/components/schemas/Preference'
+          example: [Technology, Design, Entrepreneurship, Music]
+
+    # ── Event ──────────────────────────────────────────────────
+    CreateEventRequest:
+      type: object
+      required: [title, date]
+      properties:
+        title:
+          type: string
+          minLength: 3
+          example: Tech Meetup CDMX 2026
+        description:
+          type: string
+          nullable: true
+          example: Evento de networking para profesionales de tecnología
+        location:
+          type: string
+          nullable: true
+          example: WeWork Reforma, CDMX
+        date:
+          type: string
+          format: date-time
+          description: Fecha en formato ISO 8601
+          example: '2026-03-15T18:00:00.000Z'
+
+    UpdateEventRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 3
+        description:
+          type: string
+          nullable: true
+        location:
+          type: string
+          nullable: true
+        date:
+          type: string
+          format: date-time
+
+    Event:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          example: Tech Meetup CDMX 2026
+        description:
+          type: string
+          nullable: true
+        location:
+          type: string
+          nullable: true
+        date:
+          type: string
+          format: date-time
+        createdById:
+          type: string
+          format: uuid
+        createdBy:
+          $ref: '#/components/schemas/User'
+        attendees:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    EventListResponse:
+      type: object
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+        total:
+          type: integer
+          description: Total de eventos (para paginación)
+          example: 42
+
+    # ── Match ──────────────────────────────────────────────────
+    MatchResult:
+      type: object
+      description: |
+        Resultado de matching entre el usuario actual y otro usuario.
+        El `matchScore` se calcula usando **similitud coseno** entre los embeddings
+        vectoriales (1536 dimensiones) de las preferencias de ambos usuarios.
+      properties:
+        userId:
+          type: string
+          format: uuid
+          description: ID del usuario match
+        name:
+          type: string
+          description: Nombre del usuario match
+        email:
+          type: string
+          format: email
+          description: Email del usuario match
+        linkedinUrl:
+          type: string
+          format: uri
+          nullable: true
+          description: LinkedIn del usuario match (para conectar directamente)
+        matchScore:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          description: |
+            Score de similitud coseno (0 a 1).
+            - **0.9 - 1.0**: Match casi perfecto, preferencias muy alineadas
+            - **0.8 - 0.9**: Match fuerte, muchos intereses en común
+            - **0.7 - 0.8**: Match moderado, algunos intereses compartidos
+            - **< 0.7**: No se retorna (filtrado por threshold)
+          example: 0.89
+        commonPreferences:
+          type: array
+          items:
+            type: string
+          description: Preferencias exactas que ambos usuarios comparten
+          example: [Technology, Sports]
+        preferences:
+          type: array
+          items:
+            type: string
+          description: Todas las preferencias del otro usuario
+          example: [Technology, Sports, Music, Learning]
+
+    # ── Health ─────────────────────────────────────────────────
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: ok
+        timestamp:
+          type: string
+          format: date-time
+        service:
+          type: string
+          example: networking-backend
+
+    # ── Error ──────────────────────────────────────────────────
+    ErrorResponse:
+      type: object
+      properties:
+        statusCode:
+          type: integer
+        message:
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: string
+        error:
+          type: string
+
+# ─── Paths ─────────────────────────────────────────────────────
+
+paths:
+  # ── Health ───────────────────────────────────────────────────
+  /health:
+    get:
+      tags: [Auth]
+      summary: Health check
+      operationId: healthCheck
+      responses:
+        '200':
+          description: Servidor activo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  # ── Auth ─────────────────────────────────────────────────────
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Registrar usuario
+      description: |
+        Crea usuario con email, nombre, LinkedIn (opcional) y preferencias.
+        - Genera un **embedding vectorial** de las preferencias con OpenAI
+        - Envía un **OTP de 6 dígitos** al email (expira en 10 min)
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Usuario creado, OTP enviado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          description: Datos inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Email ya registrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                statusCode: 409
+                message: Ya existe un usuario con este email
+                error: Conflict
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Solicitar OTP para login
+      description: Envía un nuevo OTP al email. OTPs anteriores se invalidan.
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: OTP enviado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '404':
+          description: Email no registrado
+
+  /auth/verify-otp:
+    post:
+      tags: [Auth]
+      summary: Verificar OTP → obtener JWT
+      description: Valida el OTP de 6 dígitos y retorna un JWT válido por 7 días.
+      operationId: verifyOtp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyOtpRequest'
+      responses:
+        '200':
+          description: JWT + datos del usuario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerifyOtpResponse'
+        '404':
+          description: OTP inválido o expirado
+
+  /auth/resend-otp:
+    post:
+      tags: [Auth]
+      summary: Reenviar OTP
+      description: Genera y envía un nuevo OTP. Invalida anteriores.
+      operationId: resendOtp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResendOtpRequest'
+      responses:
+        '200':
+          description: OTP reenviado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '404':
+          description: Email no registrado
+
+  # ── Users ────────────────────────────────────────────────────
+  /users/me:
+    get:
+      tags: [Users]
+      summary: Obtener mi perfil
+      operationId: getProfile
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Perfil del usuario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          description: No autenticado
+    patch:
+      tags: [Users]
+      summary: Actualizar perfil (nombre, LinkedIn, profile)
+      description: Solo se actualizan los campos enviados.
+      operationId: updateProfile
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: Perfil actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          description: No autenticado
+
+  /users/me/preferences:
+    patch:
+      tags: [Users]
+      summary: Actualizar preferencias (regenera embedding)
+      description: |
+        Reemplaza las preferencias del usuario y **regenera el embedding vectorial**.
+        Esto afecta los resultados de matching futuros.
+      operationId: updatePreferences
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePreferencesRequest'
+      responses:
+        '200':
+          description: Preferencias actualizadas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          description: Preferencias inválidas
+        '401':
+          description: No autenticado
+
+  # ── Events ───────────────────────────────────────────────────
+  /events:
+    post:
+      tags: [Events]
+      summary: Crear evento
+      description: Crea evento. El creador se une automáticamente como asistente.
+      operationId: createEvent
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEventRequest'
+      responses:
+        '201':
+          description: Evento creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '400':
+          description: Datos inválidos
+        '401':
+          description: No autenticado
+    get:
+      tags: [Events]
+      summary: Listar eventos (paginado)
+      operationId: listEvents
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Lista de eventos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventListResponse'
+        '401':
+          description: No autenticado
+
+  /events/{id}:
+    get:
+      tags: [Events]
+      summary: Detalle de evento
+      operationId: getEvent
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Evento con creador y asistentes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '404':
+          description: Evento no encontrado
+    patch:
+      tags: [Events]
+      summary: Actualizar evento (solo creador)
+      description: Si cambia título o descripción, se regenera el embedding del evento.
+      operationId: updateEvent
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEventRequest'
+      responses:
+        '200':
+          description: Evento actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '403':
+          description: Solo el creador puede modificar
+        '404':
+          description: Evento no encontrado
+    delete:
+      tags: [Events]
+      summary: Eliminar evento (solo creador)
+      operationId: deleteEvent
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Evento eliminado
+        '403':
+          description: Solo el creador puede eliminar
+        '404':
+          description: Evento no encontrado
+
+  /events/{id}/join:
+    post:
+      tags: [Events]
+      summary: Unirse a evento
+      description: Se envía email de confirmación al unirse.
+      operationId: joinEvent
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '201':
+          description: Unido al evento
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '404':
+          description: Evento no encontrado
+        '409':
+          description: Ya estás unido
+
+  /events/{id}/leave:
+    delete:
+      tags: [Events]
+      summary: Salir de evento
+      operationId: leaveEvent
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Saliste del evento
+        '404':
+          description: No estás unido a este evento
+
+  /events/{id}/attendees:
+    get:
+      tags: [Events]
+      summary: Ver asistentes
+      operationId: getAttendees
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Lista de asistentes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+        '404':
+          description: Evento no encontrado
+
+  # ── Matching (Similitud Coseno) ──────────────────────────────
+  /events/{eventId}/matches:
+    get:
+      tags: [Matching]
+      summary: Buscar matches en un evento (similitud coseno)
+      description: |
+        **Endpoint principal de matching.** Cuando un usuario va a un evento,
+        este endpoint busca a los otros asistentes que más se parecen a él
+        usando similitud coseno entre embeddings vectoriales de preferencias.
+
+        ### Algoritmo:
+        1. Obtiene los asistentes confirmados del evento
+        2. Toma el **embedding** del usuario actual (vector de 1536 dimensiones)
+        3. Calcula la **similitud coseno** contra el embedding de cada asistente:
+           ```
+           similitud = 1 - distancia_coseno(embedding_A, embedding_B)
+           ```
+        4. Filtra por `threshold` (default **0.7** = 70% similitud)
+        5. Ordena por score descendente
+        6. Retorna los top `limit` (default **10**)
+
+        ### Interpretación del score:
+        | Score | Significado |
+        |-------|------------|
+        | 0.90 – 1.00 | Match casi perfecto |
+        | 0.80 – 0.89 | Match fuerte |
+        | 0.70 – 0.79 | Match moderado |
+        | < 0.70 | Filtrado (no se retorna) |
+
+        ### Fallback:
+        Si pgvector no está disponible, usa cálculo directo por preferencias en común (Jaccard).
+
+        ### Uso típico del front:
+        1. Usuario abre un evento → `GET /events/{id}`
+        2. Se une al evento → `POST /events/{id}/join`
+        3. Consulta matches → `GET /events/{id}/matches`
+        4. Muestra tarjetas con nombre, score, preferencias en común y link a LinkedIn
+      operationId: getEventMatches
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: ID del evento
+        - name: threshold
+          in: query
+          required: false
+          schema:
+            type: number
+            format: float
+            minimum: 0
+            maximum: 1
+            default: 0.7
+          description: |
+            Score mínimo de similitud para incluir un match.
+            Bajar a 0.5 para resultados más amplios, subir a 0.9 para matches más precisos.
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+          description: Cantidad máxima de matches a retornar.
+      responses:
+        '200':
+          description: Lista de matches ordenados por compatibilidad
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MatchResult'
+              example:
+                - userId: 770e8400-e29b-41d4-a716-446655440002
+                  name: María García
+                  email: maria@email.com
+                  linkedinUrl: https://linkedin.com/in/mariagarcia
+                  matchScore: 0.89
+                  commonPreferences: [Technology, Sports]
+                  preferences: [Technology, Sports, Music, Learning]
+                - userId: 880e8400-e29b-41d4-a716-446655440003
+                  name: Carlos López
+                  email: carlos@email.com
+                  linkedinUrl: https://linkedin.com/in/carloslopez
+                  matchScore: 0.75
+                  commonPreferences: [Technology]
+                  preferences: [Technology, Finance, Investment]
+                - userId: 990e8400-e29b-41d4-a716-446655440004
+                  name: Ana Martínez
+                  email: ana@email.com
+                  linkedinUrl: null
+                  matchScore: 0.72
+                  commonPreferences: [Networking]
+                  preferences: [Marketing, Networking, Collaboration]
+        '401':
+          description: No autenticado
+        '404':
+          description: Evento no encontrado
+
+  /matches/global:
+    get:
+      tags: [Matching]
+      summary: Buscar matches globales (similitud coseno)
+      description: |
+        Busca usuarios compatibles entre **todos** los usuarios registrados,
+        sin limitarse a un evento. Útil para descubrimiento general de conexiones.
+
+        Mismo algoritmo de similitud coseno que el matching por evento.
+      operationId: getGlobalMatches
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: threshold
+          in: query
+          required: false
+          schema:
+            type: number
+            format: float
+            minimum: 0
+            maximum: 1
+            default: 0.7
+          description: Score mínimo de similitud.
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+          description: Cantidad máxima de matches.
+      responses:
+        '200':
+          description: Matches globales ordenados por compatibilidad
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MatchResult'
+        '401':
+          description: No autenticado
