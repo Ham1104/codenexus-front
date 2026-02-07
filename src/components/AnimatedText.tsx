@@ -24,7 +24,7 @@ export default function AnimatedText({
     if (split && typeof children === 'string') {
       const words = children.split(' ');
       textRef.current.innerHTML = words
-        .map((word, i) => `<span style="display: inline-block; opacity: 0; transform: translateY(20px);">${word}</span>`)
+        .map((word) => `<span style="display: inline-block; opacity: 0; transform: translateY(20px);">${word}</span>`)
         .join(' ');
 
       const spans = textRef.current.querySelectorAll('span');

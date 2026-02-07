@@ -4,8 +4,6 @@ import { ArrowLeft, Linkedin, Mail, Calendar } from 'lucide-react';
 import { gsap } from 'gsap';
 import { userService } from '../services/api';
 import ThreeBackground from '../components/ThreeBackground';
-import AnimatedCard from '../components/AnimatedCard';
-import AnimatedText from '../components/AnimatedText';
 import PageTransition from '../components/PageTransition';
 import UserBadge from '../components/UserBadge';
 import type { User } from '../types';
@@ -132,11 +130,11 @@ export default function Profile() {
                 <span className="font-medium">Miembro desde</span>
               </div>
               <p className="text-gray-900">
-                {new Date(user.createdAt).toLocaleDateString('es-ES', {
+                {user.createdAt ? new Date(user.createdAt).toLocaleDateString('es-ES', {
                   year: 'numeric',
                   month: 'long',
                   day: 'numeric'
-                })}
+                }) : 'N/A'}
               </p>
             </div>
           </div>
@@ -183,7 +181,7 @@ export default function Profile() {
             Tags de Interés
           </h3>
           <div className="flex flex-wrap gap-2">
-            {user.tags.map((tag, index) => (
+            {(user.tags || user.preferences || []).map((tag, index) => (
               <span
                 key={index}
                 className="px-4 py-2 bg-primary-100 text-primary-800 rounded-full text-sm font-medium"
